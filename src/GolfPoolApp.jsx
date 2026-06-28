@@ -266,6 +266,45 @@ export default function App() {
   const [report, setReport] = useState(null);
   const restoreRef = useRef();
 
+  // ---- persistence: load from Blob on start, auto-save on change ----
+  const [saveState, setSaveState] = useState("idle"); // idle | saving | saved | error
+  const loadedRef = useRef(false);   // becomes true once initial load completes
+  const saveTimer = useRef(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/.netlify/functions/data");
+        const json = await res.json();
+        if (!cancelled && json.ok && Array.isArray(json.data) && json.data.length) {
+          setSeasons(json.data);
+          setActiveId(json.data[json.data.length - 1].id); // open the latest saved year
+        }
+      } catch { /* offline or first run — keep the seeded data */ }
+      finally { if (!cancelled) loadedRef.current = true; }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!loadedRef.current) return;        // don't save during initial load
+    setSaveState("saving");
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      try {
+        const res = await fetch("/.netlify/functions/data", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(seasons),
+        });
+        const json = await res.json();
+        setSaveState(json.ok ? "saved" : "error");
+      } catch { setSaveState("error"); }
+    }, 600); // debounce so rapid edits don't spam saves
+    return () => clearTimeout(saveTimer.current);
+  }, [seasons]);
+
   const season = seasons.find(s=>s.id===activeId);
   const m = useMemo(()=>calc(season), [season]);
   const closed = !!season.closed;
@@ -361,6 +400,9 @@ export default function App() {
           <div>
             <div className="eyebrow">The Annual Golf Trip</div>
             <div className="disp" style={{fontSize:24, fontWeight:600}}>Pool Treasurer</div>
+            <div style={{fontSize:11, color: saveState==="error"?C.loss:C.muteDeep, marginTop:2, height:14}}>
+              {saveState==="saving" ? "Saving…" : saveState==="saved" ? "All changes saved ✓" : saveState==="error" ? "Save failed — check connection" : ""}
+            </div>
           </div>
           <div style={{display:"flex", gap:8, alignItems:"center", flexWrap:"wrap"}}>
             <select className="in" style={{width:"auto"}} value={activeId} onChange={e=>setActiveId(e.target.value)}>
